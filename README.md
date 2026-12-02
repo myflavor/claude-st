@@ -47,8 +47,8 @@ claude-st <provider> [claude 参数...]
 
 `claude-st <provider>` 会：
 1. 读取 `~/.claude-st/<provider>.json`
-2. 若存在 `~/.claude-st/.mcp.json`，通过 `--mcp-config` 注入（所有 provider 共用）
-3. 若存在 `~/.claude-st/.env`，把其中 `KEY=VALUE` 导入环境（shell 已设的不覆盖）
+2. 按文件名顺序加载 `~/.claude-st/*.mcp.json`（含 `.mcp.json`），每个都通过 `--mcp-config` 注入（所有 provider 共用）
+3. 按文件名顺序加载 `~/.claude-st/*.env`（含 `.env`），把其中 `KEY=VALUE` 导入环境（shell 已设的不覆盖）
 4. 若存在 `~/.claude-st/AGENTS.md`，通过 `--append-system-prompt-file` 追加到系统提示（所有 provider 共用）
 5. 通过 `claude --settings <provider.json>` 启动
 
@@ -58,6 +58,7 @@ claude-st <provider> [claude 参数...]
 - ✅ 多个 provider 可以共存
 - ✅ 多个终端可以同时运行不同 provider
 - ✅ 全局 MCP 对每个 provider 生效，且不写项目 `.mcp.json`
+- ✅ 全局 env / MCP 可拆成多个文件，按需组合
 - ✅ 全局指令对每个 provider 生效，且不写项目 `AGENTS.md` / `CLAUDE.md`
 
 ### 示例
@@ -78,19 +79,34 @@ claude-st -S deepseek            # flag 可以在 provider 之前
 claude-st claude     # 终端1
 claude-st deepseek   # 终端2
 
-# 额外再叠一层临时 MCP（仍会带上全局 .mcp.json）
+# 额外再叠一层临时 MCP（仍会带上全局 *.mcp.json，且后传的优先）
 claude-st minimax --mcp-config /tmp/extra-mcp.json
 ```
 
-### 全局 env 文件（~/.claude-st/.env）
+### 全局 env 文件（~/.claude-st/*.env）
 
-若存在 `~/.claude-st/.env`，启动时会逐行导入 `KEY=VALUE` 到环境（所有 provider 共用，且不会写进任何 settings 文件）。shell 里已 export 的同名变量不会被覆盖。
+所有匹配 `*.env` 的文件（含 `.env`）都会在启动时导入，按文件名字典序加载。`~/.claude-st/.env` 可以作为基础配置，其他 `xxx.env` 按主题拆分：
+
+```
+~/.claude-st/.env          # 基础
+~/.claude-st/network.env   # 网络相关
+~/.claude-st/ui.env        # 界面相关
+```
+
+规则：
+- 后加载的文件覆盖先加载的文件（同名 key）
+- shell 里已 export 的变量始终优先，不会被任何 env 文件覆盖
+- 任意文件解析失败都会导致启动失败，且不导入任何变量（避免半套配置）
+- 文件不存在不是错误，只是不会被加载
 
 ```bash
 # ~/.claude-st/.env
 CLAUDE_CODE_NO_FLICKER=1                     # 强制 flicker-free 渲染（恢复鼠标点击）
 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1   # 禁遥测
 # DISABLE_TELEMETRY=1                        # 或只禁遥测
+
+# ~/.claude-st/network.env
+HTTPS_PROXY=http://127.0.0.1:7890
 ```
 
 > 适合放"每个 provider 都想要、但不想在每个 settings.json 里重复"的通用变量。provider 自己的 `env`（在 `<provider>.json` 里）仍会生效，可覆盖这里设的值。
@@ -126,7 +142,15 @@ CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1   # 禁遥测
 }
 ```
 
-### 全局 MCP 配置示例
+### 全局 MCP 配置（~/.claude-st/*.mcp.json）
+
+所有匹配 `*.mcp.json` 的文件（含 `.mcp.json`）都会通过 `--mcp-config` 注入，按文件名字典序加载。多个文件里的 server 会合并；同名 server 以后加载的文件为准。
+
+```
+~/.claude-st/.mcp.json         # 基础
+~/.claude-st/github.mcp.json   # 按需拆分
+~/.claude-st/browser.mcp.json
+```
 
 在 `~/.claude-st/.mcp.json` 中（所有 provider 共用，文件不存在则不注入）：
 
@@ -145,8 +169,8 @@ CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1   # 禁遥测
 
 ```
 ~/.claude-st/
-├── .mcp.json         # 可选，全局 MCP（所有 provider 自动注入）
-├── .env              # 可选，全局环境变量
+├── *.mcp.json        # 可选，全局 MCP（所有 provider 自动注入，含 .mcp.json）
+├── *.env             # 可选，全局环境变量（含 .env）
 ├── AGENTS.md         # 可选，全局指令（所有 provider 自动追加到系统提示）
 ├── claude.json
 ├── deepseek.json

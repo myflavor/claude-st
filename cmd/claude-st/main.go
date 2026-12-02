@@ -21,14 +21,16 @@ var rootCmd = &cobra.Command{
 passed to claude via --settings. Multiple providers can run side by side in
 different terminals without overwriting ~/.claude/settings.json.
 
-If ~/.claude-st/.mcp.json exists, it is automatically passed as --mcp-config
-so every provider gets the same global MCP servers (session-scoped; does not
-write project .mcp.json).
+If ~/.claude-st/*.mcp.json files exist (including .mcp.json), each is passed
+as --mcp-config so every provider gets the same global MCP servers
+(session-scoped; does not write project .mcp.json). Files load in name order;
+a later file wins when two define a server with the same name.
 
-If ~/.claude-st/.env exists, each KEY=VALUE is exported into the environment
-before launching claude. Variables already set in the shell are not overridden,
-so common settings like CLAUDE_CODE_NO_FLICKER=1 apply to every provider
-without repeating them in each settings file.
+If ~/.claude-st/*.env files exist (including .env), each KEY=VALUE is exported
+into the environment before launching claude. Files load in name order and a
+later file wins for duplicate keys, but variables already set in the shell are
+never overridden, so common settings like CLAUDE_CODE_NO_FLICKER=1 apply to
+every provider without repeating them in each settings file.
 
 If ~/.claude-st/AGENTS.md exists, it is passed via --append-system-prompt-file
 so its instructions reach every provider session without being written into a
@@ -52,8 +54,7 @@ Examples:
 
 func main() {
 	if err := rootCmd.Execute(); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		fatal("%v\n", err)
 	}
 }
 
@@ -85,19 +86,19 @@ func run(cmd *cobra.Command, args []string) {
 	}
 
 	if providerName == "" {
-		fmt.Fprintln(os.Stderr, "Error: provider is required")
-		fmt.Fprintln(os.Stderr, "Usage: claude-st <provider> [claude args...]")
-		os.Exit(1)
+		fatal("Error: provider is required\nUsage: claude-st <provider> [claude args...]\n")
 	}
 
 	settingsPath, err := provider.Resolve(providerName)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		os.Exit(1)
+		fatal("Error: %v\n", err)
 	}
 
-	// Optional global MCP shared by all providers.
-	mcpPath := existingFile(provider.MCPFile())
+	// Optional global MCP configs shared by all providers.
+	mcpPaths, err := provider.MCPFiles()
+	if err != nil {
+		fatal("Error: %v\n", err)
+	}
 
 	// claude rejects two appended prompts; the user's flags win.
 	var agentsMdPath string
@@ -106,10 +107,10 @@ func run(cmd *cobra.Command, args []string) {
 		agentsMdPath = existingFile(provider.AgentsMdFile())
 	}
 
-	finalArgs := make([]string, 0, len(claudeArgs)+7)
+	finalArgs := make([]string, 0, len(claudeArgs)+3+2*len(mcpPaths))
 	finalArgs = append(finalArgs, "--settings", settingsPath)
-	if mcpPath != "" {
-		finalArgs = append(finalArgs, "--mcp-config", mcpPath)
+	for _, path := range mcpPaths {
+		finalArgs = append(finalArgs, "--mcp-config", path)
 	}
 	if agentsMdPath != "" {
 		finalArgs = append(finalArgs, "--append-system-prompt-file", agentsMdPath)
@@ -122,25 +123,26 @@ func run(cmd *cobra.Command, args []string) {
 	// LookPath handles .exe/.cmd/.bat resolution on Windows.
 	claudeBin, err := exec.LookPath("claude")
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error: claude command not found in PATH: %v\n", err)
-		os.Exit(1)
+		fatal("Error: claude command not found in PATH: %v\n", err)
 	}
 
 	fmt.Printf("Using settings: %s\n", settingsPath)
-	if mcpPath != "" {
-		fmt.Printf("Using mcp: %s\n", mcpPath)
+	if len(mcpPaths) > 0 {
+		fmt.Printf("Using mcp: %s\n", strings.Join(mcpPaths, ", "))
 	}
 	if agentsMdPath != "" {
 		fmt.Printf("Using prompt: %s\n", agentsMdPath)
 	}
 
-	if envPath, err := provider.EnvFile(); err == nil {
-		if n, lerr := provider.LoadEnv(envPath); lerr != nil {
-			fmt.Fprintf(os.Stderr, "Error: invalid env file %s: %v\n", envPath, lerr)
-			os.Exit(1)
-		} else if n > 0 {
-			fmt.Printf("Using env: %s\n", envPath)
-		}
+	envPaths, err := provider.EnvFiles()
+	if err != nil {
+		fatal("Error: %v\n", err)
+	}
+	if err := provider.LoadEnvFiles(envPaths); err != nil {
+		fatal("Error: invalid env file: %v\n", err)
+	}
+	if len(envPaths) > 0 {
+		fmt.Printf("Using env: %s\n", strings.Join(envPaths, ", "))
 	}
 
 	// launch replaces this process (Unix) or spawns a child (Windows); see launch_*.go.
@@ -164,4 +166,9 @@ func existingFile(path string, err error) string {
 		return ""
 	}
 	return path
+}
+
+func fatal(format string, args ...any) {
+	fmt.Fprintf(os.Stderr, format, args...)
+	os.Exit(1)
 }

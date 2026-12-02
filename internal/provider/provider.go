@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 const configDirName = ".claude-st"
-const mcpFileName = ".mcp.json"
+const mcpFileSuffix = ".mcp.json"
+const envFileSuffix = ".env"
 const agentsMdFileName = "AGENTS.md"
 
 // Dir returns the provider config directory.
@@ -37,9 +39,19 @@ func Resolve(name string) (string, error) {
 	return path, nil
 }
 
-// MCPFile returns the path to the global MCP config.
-func MCPFile() (string, error) {
-	return fileInDir(mcpFileName)
+// MCPFiles returns every global MCP config in lexical order. The suffix
+// matches ".mcp.json" itself and any named fragments such as
+// "github.mcp.json". Later files take precedence for servers with the same
+// name.
+func MCPFiles() ([]string, error) {
+	return matchingFiles(mcpFileSuffix)
+}
+
+// EnvFiles returns every global env file in lexical order. The suffix matches
+// ".env" itself and any named fragments such as "network.env". Later files
+// take precedence for duplicate keys.
+func EnvFiles() ([]string, error) {
+	return matchingFiles(envFileSuffix)
 }
 
 // AgentsMdFile returns the path to the global instructions file.
@@ -53,4 +65,29 @@ func fileInDir(name string) (string, error) {
 		return "", err
 	}
 	return filepath.Join(dir, name), nil
+}
+
+func matchingFiles(suffix string) ([]string, error) {
+	dir, err := Dir()
+	if err != nil {
+		return nil, err
+	}
+	return filesWithSuffix(dir, suffix)
+}
+
+func filesWithSuffix(dir, suffix string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var files []string
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), suffix) {
+			files = append(files, filepath.Join(dir, e.Name()))
+		}
+	}
+	return files, nil
 }
