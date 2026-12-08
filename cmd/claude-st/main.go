@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 
 	"claude-st/internal/provider"
@@ -128,7 +129,7 @@ func run(cmd *cobra.Command, args []string) {
 
 	fmt.Printf("Using settings: %s\n", settingsPath)
 	if len(mcpPaths) > 0 {
-		fmt.Printf("Using mcp: %s\n", strings.Join(mcpPaths, ", "))
+		fmt.Printf("Using mcp: %s\n", firstWithRest(mcpPaths, ".mcp.json"))
 	}
 	if agentsMdPath != "" {
 		fmt.Printf("Using prompt: %s\n", agentsMdPath)
@@ -142,11 +143,29 @@ func run(cmd *cobra.Command, args []string) {
 		fatal("Error: invalid env file: %v\n", err)
 	}
 	if len(envPaths) > 0 {
-		fmt.Printf("Using env: %s\n", strings.Join(envPaths, ", "))
+		fmt.Printf("Using env: %s\n", firstWithRest(envPaths, ".env"))
 	}
 
 	// launch replaces this process (Unix) or spawns a child (Windows); see launch_*.go.
 	launch(claudeBin, finalArgs)
+}
+
+// firstWithRest keeps the startup output short when many files share a
+// directory: show one path and only count the rest. preferredName is always
+// the one shown when present, since it is the file users think of as the main
+// config.
+func firstWithRest(paths []string, preferredName string) string {
+	first := paths[0]
+	for _, path := range paths {
+		if filepath.Base(path) == preferredName {
+			first = path
+			break
+		}
+	}
+	if len(paths) == 1 {
+		return first
+	}
+	return fmt.Sprintf("%s +%d", first, len(paths)-1)
 }
 
 func hasFlag(args []string, flag string) bool {
